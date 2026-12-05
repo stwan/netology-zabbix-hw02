@@ -1,165 +1,1136 @@
-# Домашнее задание к занятию "`Название занятия`" - `Фамилия и имя студента`
+# Домашнее задание к занятию «Система мониторинга Zabbix» — Subbotin Stanislav
 
+## Задание 1
 
-### Инструкция по выполнению домашнего задания
+Установлен Zabbix Server с веб-интерфейсом на виртуальной машине `netology-zabbix` в Yandex Compute Cloud.
 
-   1. Сделайте `fork` данного репозитория к себе в Github и переименуйте его по названию или номеру занятия, например, https://github.com/имя-вашего-репозитория/git-hw или  https://github.com/имя-вашего-репозитория/7-1-ansible-hw).
-   2. Выполните клонирование данного репозитория к себе на ПК с помощью команды `git clone`.
-   3. Выполните домашнее задание и заполните у себя локально этот файл README.md:
-      - впишите вверху название занятия и вашу фамилию и имя
-      - в каждом задании добавьте решение в требуемом виде (текст/код/скриншоты/ссылка)
-      - для корректного добавления скриншотов воспользуйтесь [инструкцией "Как вставить скриншот в шаблон с решением](https://github.com/netology-code/sys-pattern-homework/blob/main/screen-instruction.md)
-      - при оформлении используйте возможности языка разметки md (коротко об этом можно посмотреть в [инструкции  по MarkDown](https://github.com/netology-code/sys-pattern-homework/blob/main/md-instruction.md))
-   4. После завершения работы над домашним заданием сделайте коммит (`git commit -m "comment"`) и отправьте его на Github (`git push origin`);
-   5. В личном кабинете прикрепите и отправьте ссылку на решение в виде md-файла в вашем Github.
-   6. Любые вопросы по выполнению заданий спрашивайте в разделе “Вопросы по заданию” в личном кабинете.
-   
-Желаем успехов в выполнении домашнего задания!
-   
-### Дополнительные материалы, которые могут быть полезны для выполнения задания
+| Компонент | Версия |
+|---|---|
+| Операционная система | Debian 12 (bookworm) |
+| PostgreSQL | 15.20 |
+| Apache | 2.4.71 |
+| PHP | 8.2.36 |
+| Zabbix Server и Frontend | 8.0.0 |
 
-1. [Руководство по оформлению Markdown файлов](https://gist.github.com/Jekins/2bf2d0638163f1294637#Code)
+Для сервера выбрана Debian 12 вместо Debian 11, указанной в задании, чтобы установить PostgreSQL 15 и PHP 8.2 из системных репозиториев и использовать Zabbix 8.0.0. Пакеты Zabbix установлены из официального репозитория. Созданы пользователь и база данных `zabbix`, импортирована начальная схема (230 таблиц). Службы PostgreSQL, Apache, Zabbix Server и Zabbix Agent имеют статус `active`. Проверка веб-интерфейса вернула HTTP 200. Доступ к веб-интерфейсу организован через SSH-туннель.
 
----
+**Скриншот после успешной авторизации в административном интерфейсе Zabbix:**
 
-### Задание 1
+![Административный интерфейс Zabbix](screenshots/01-zabbix-dashboard.png)
 
-Зарегистрирован аккаунт на GitHub.
+### Использованные команды
 
-Создан публичный репозиторий git-hw с файлом README.md.
+Установка выполнялась через Git Bash по SSH. Первоначальный скрипт остановился при проверке пути к SQL-файлу. В завершающем скрипте путь определён через `dpkg -L`: `/usr/share/zabbix/sql-scripts/postgresql/server.sql.gz`. Импорт и запуск служб завершены успешно. Ниже приведены фактически использованные скрипты; пароль базы данных генерируется на сервере и не публикуется.
 
-Репозиторий клонирован на локальный компьютер с использованием протокола HTTPS.
+<details>
+<summary>install-server.sh</summary>
 
-Выполнена первоначальная настройка Git: указаны имя пользователя и адрес электронной почты.
+```bash
+#!/bin/bash
 
-Командой git status проверено первоначальное состояние репозитория — working tree clean.
+set -Eeuo pipefail
 
-Изменён файл README.md, после чего Git определил его состояние как Modified.
+export DEBIAN_FRONTEND=noninteractive
 
-Командами git diff и git diff --staged проверены изменения файла до добавления в индекс.
+cd /tmp
 
-Командой git add README.md изменения добавлены в область подготовки (Staging Area).
+echo "========== CHECK OPERATING SYSTEM =========="
 
-Повторно выполнены git diff и git diff --staged, проверены изменения, подготовленные к коммиту.
+cat /etc/os-release
 
-Выполнен коммит git commit -m "First commit".
+source /etc/os-release
 
-Командой git push origin main изменения успешно отправлены на GitHub.
+test "$ID" = "debian"
+test "$VERSION_ID" = "12"
 
-Результат выполнения
+echo
+echo "========== CHECK DISK AND MEMORY =========="
 
-Репозиторий GitHub:
+df -h /
+free -h
 
-https://github.com/stwan/git-hw
+echo
+echo "========== INSTALL POSTGRESQL AND APACHE =========="
 
-Ссылка на коммит First commit:
+apt-get update
 
-https://github.com/stwan/git-hw/commit/a7d92b2ac7d0fea98ffe3a3d39601e27cf2441d4
+apt-get install -y \
+    postgresql \
+    apache2 \
+    wget \
+    curl \
+    openssl \
+    ca-certificates
 
-Идентификатор коммита:
+systemctl enable --now postgresql
 
-a7d92b2ac7d0fea98ffe3a3d39601e27cf2441d4
+echo
+echo "========== RESTRICT WEB ACCESS TO SSH TUNNEL =========="
 
-Вывод
+sed -i -E \
+    's/^Listen[[:space:]]+80$/Listen 127.0.0.1:80/' \
+    /etc/apache2/ports.conf
 
-В ходе выполнения домашнего задания освоены базовые операции Git: создание и клонирование репозитория, настройка пользователя, отслеживание изменений файлов, работа с индексом, создание коммитов и публикация изменений на GitHub.
+apache2ctl configtest
 
+systemctl restart apache2
 
----
+echo
+echo "========== INSTALL OFFICIAL ZABBIX REPOSITORY =========="
 
-### Задание 2
+wget -O /tmp/zabbix-release.deb \
+    'https://repo.zabbix.com/zabbix/8.0/release/debian/pool/main/z/zabbix-release/zabbix-release_latest_8.0+debian12_all.deb'
 
-Создан файл .gitignore, в который добавлены следующие правила исключения:
+dpkg -i /tmp/zabbix-release.deb
 
-*.pyc
-cache/
+apt-get update
 
-Первое правило исключает файлы с расширением .pyc, второе — каталоги cache и всё их содержимое.
+echo
+echo "========== CHECK AVAILABLE ZABBIX VERSION =========="
 
-Файл добавлен в индекс Git, создан коммит Add .gitignore rules. Изменения успешно отправлены в удалённый репозиторий GitHub.
+apt-cache policy zabbix-server-pgsql
 
-Ссылка на коммит:
+echo
+echo "========== INSTALL ZABBIX COMPONENTS =========="
 
-https://github.com/stwan/git-hw/commit/744f07def35a4e7c8e4cae776432b59a72e305c2
+apt-get install -y \
+    zabbix-server-pgsql \
+    zabbix-frontend-php \
+    php8.2-pgsql \
+    zabbix-apache-conf \
+    zabbix-sql-scripts \
+    zabbix-agent \
+    zabbix-get
 
-### Задание 3
+systemctl stop zabbix-server zabbix-agent
 
-Создана ветка dev, в которой добавлен файл test.sh.
+echo
+echo "========== CHECK EXISTING DATABASE =========="
 
-В процессе разработки выполнены три последовательных коммита:
+DB_EXISTS="$(runuser -u postgres -- psql \
+    -tAc "SELECT 1 FROM pg_database WHERE datname='zabbix'")"
 
-1d42978 — Create test.sh in dev branch.
+ROLE_EXISTS="$(runuser -u postgres -- psql \
+    -tAc "SELECT 1 FROM pg_roles WHERE rolname='zabbix'")"
 
-a9cf0c8 — Add first functionality.
+if [ "$DB_EXISTS" = "1" ] || [ "$ROLE_EXISTS" = "1" ]; then
+    echo "ERROR: Zabbix database or role already exists."
+    echo "Stop to avoid overwriting existing data."
+    exit 1
+fi
 
-817d5cc — Complete development.
+echo
+echo "========== CREATE ZABBIX DATABASE =========="
 
-Ветка dev отправлена на GitHub.
+DB_PASSWORD="$(openssl rand -hex 24)"
 
-После переключения на основную ветку main создан файл main.sh и выполнен коммит ff67c17.
+runuser -u postgres -- psql \
+    -v ON_ERROR_STOP=1 <<SQL
+CREATE ROLE zabbix LOGIN PASSWORD '$DB_PASSWORD';
+CREATE DATABASE zabbix OWNER zabbix;
+SQL
 
-Затем ветка dev объединена с main командой:
+echo
+echo "========== IMPORT INITIAL DATABASE SCHEMA =========="
 
-git merge --no-ff -m "Merge dev into main: add test.sh" dev
+test -f \
+    /usr/share/zabbix-sql-scripts/postgresql/server.sql.gz
 
-Слияние выполнено успешно. Создан merge-коммит 696034f.
+zcat /usr/share/zabbix-sql-scripts/postgresql/server.sql.gz |
+    PGPASSWORD="$DB_PASSWORD" psql \
+        -h 127.0.0.1 \
+        -U zabbix \
+        -d zabbix \
+        -v ON_ERROR_STOP=1 \
+        > /tmp/zabbix-schema-import.log
 
-Результат отправлен на GitHub. Ветка dev сохранена.
+echo "Database schema: IMPORTED"
 
-Ссылка на граф коммитов:
+echo
+echo "========== CONFIGURE ZABBIX SERVER =========="
 
-https://github.com/stwan/git-hw/network
+set_config() {
+    local file="$1"
+    local key="$2"
+    local value="$3"
 
+    sed -i -E \
+        "/^[[:space:]#]*${key}=/d" "$file"
 
-### Задание 4
+    printf '%s=%s\n' "$key" "$value" >> "$file"
+}
 
-Создана новая ветка conflict.
+SERVER_CONF="/etc/zabbix/zabbix_server.conf"
 
-В файле test.sh изменена последняя строка:
+set_config "$SERVER_CONF" DBHost 127.0.0.1
+set_config "$SERVER_CONF" DBName zabbix
+set_config "$SERVER_CONF" DBUser zabbix
+set_config "$SERVER_CONF" DBPassword "$DB_PASSWORD"
+set_config "$SERVER_CONF" ListenIP 127.0.0.1
 
-echo "Change from conflict branch"
+chown root:zabbix "$SERVER_CONF"
+chmod 640 "$SERVER_CONF"
 
-Изменения зафиксированы коммитом 2d10478 и отправлены в удалённую ветку conflict.
+unset DB_PASSWORD
 
-После переключения на основную ветку main последняя строка этого же файла изменена другим способом:
+echo
+echo "========== CONFIGURE FIRST ZABBIX AGENT =========="
 
-echo "Change from main branch"
+AGENT_CONF="/etc/zabbix/zabbix_agentd.conf"
 
-Создан коммит d8afbc7, изменения отправлены на GitHub.
+set_config "$AGENT_CONF" Server 127.0.0.1
+set_config "$AGENT_CONF" ServerActive 127.0.0.1
+set_config "$AGENT_CONF" ListenIP 127.0.0.1
+set_config "$AGENT_CONF" Hostname "Zabbix server"
 
-При выполнении команды:
+echo
+echo "========== START ZABBIX SERVICES =========="
 
-git merge conflict
+systemctl enable \
+    postgresql \
+    zabbix-server \
+    zabbix-agent \
+    apache2
 
-Возник конфликт слияния:
+systemctl restart \
+    zabbix-server \
+    zabbix-agent \
+    apache2
 
-CONFLICT (content): Merge conflict in test.sh
-Automatic merge failed; fix conflicts and then commit the result.
+sleep 5
 
-Конфликт разрешён вручную с сохранением изменений обеих веток.
+echo
+echo "========== VERIFY SOFTWARE VERSIONS =========="
 
-Итоговое содержимое файла test.sh:
+psql --version
+php --version
+apache2 -v
+zabbix_server -V
+zabbix_agentd -V
 
-#!/bin/sh
-echo "Development version 1"
-echo "Add first functionality"
-echo "Change from main branch"
-echo "Change from conflict branch"
+echo
+echo "========== VERIFY SERVICES =========="
 
-После разрешения конфликта выполнены команды:
+for service in \
+    postgresql \
+    zabbix-server \
+    zabbix-agent \
+    apache2
+do
+    printf '%s: ' "$service"
+    systemctl is-active "$service"
+done
 
-git add test.sh
-git commit -m "Resolve merge conflict in test.sh"
-git push origin main
+echo
+echo "========== VERIFY DATABASE =========="
 
-Создан merge-коммит 465742c. Изменения успешно отправлены на GitHub.
+runuser -u postgres -- psql \
+    -d zabbix \
+    -c "SELECT COUNT(*) AS database_tables FROM information_schema.tables WHERE table_schema='public';"
 
-Проверка командой git status подтвердила, что локальная и удалённая ветки синхронизированы, рабочий каталог чистый.
+echo
+echo "========== VERIFY FIRST AGENT =========="
 
-Ссылка на коммит разрешения конфликта:
+zabbix_get -s 127.0.0.1 -k agent.ping
 
-https://github.com/stwan/git-hw/commit/465742ca4467d6a2ba44c658fbc55be3f5c03c86
+zabbix_get -s 127.0.0.1 -k agent.hostname
 
-Ссылка на граф коммитов:
+zabbix_get -s 127.0.0.1 -k system.uptime
 
-https://github.com/stwan/git-hw/network
+echo
+echo "========== VERIFY WEB INTERFACE =========="
+
+curl -sS -L \
+    -o /dev/null \
+    -w 'HTTP status: %{http_code}\n' \
+    http://127.0.0.1/zabbix/
+
+echo
+echo "========== VERIFY LISTENING PORTS =========="
+
+ss -lntp | grep -E ':(80|5432|10050|10051)[[:space:]]'
+
+echo
+echo "========== ZABBIX SERVER LOG =========="
+
+tail -n 20 /var/log/zabbix/zabbix_server.log
+
+echo
+echo "========== ZABBIX AGENT LOG =========="
+
+tail -n 15 /var/log/zabbix/zabbix_agentd.log
+
+echo
+echo "========== INSTALLATION COMPLETED =========="
+```
+
+</details>
+
+<details>
+<summary>finish-server.sh</summary>
+
+```bash
+#!/bin/bash
+
+set -Eeuo pipefail
+
+cd /tmp
+
+echo "========== 1. CHECK INSTALLED PACKAGES =========="
+
+dpkg-query -W \
+    postgresql \
+    apache2 \
+    zabbix-server-pgsql \
+    zabbix-agent \
+    zabbix-frontend-php \
+    zabbix-sql-scripts
+
+echo
+echo "========== 2. FIND DATABASE SCHEMA =========="
+
+SQL_FILE="$(dpkg -L zabbix-sql-scripts |
+    grep -E '/postgresql/server\.sql\.gz$')"
+
+test -f "$SQL_FILE"
+
+echo "SQL schema: $SQL_FILE"
+
+echo
+echo "========== 3. CHECK POSTGRESQL DATABASE =========="
+
+systemctl is-active postgresql
+
+TABLE_COUNT="$(runuser -u postgres -- psql \
+    -d zabbix \
+    -tAc "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public';")"
+
+echo "Existing database tables: $TABLE_COUNT"
+
+if [ "$TABLE_COUNT" != "0" ]; then
+    echo "Database is not empty. Stop to protect existing data."
+    exit 1
+fi
+
+echo
+echo "========== 4. SET DATABASE PASSWORD =========="
+
+DB_PASSWORD="$(openssl rand -hex 24)"
+
+runuser -u postgres -- psql \
+    -v ON_ERROR_STOP=1 <<SQL
+ALTER ROLE zabbix WITH LOGIN PASSWORD '$DB_PASSWORD';
+SQL
+
+echo "Database password: SET"
+
+echo
+echo "========== 5. IMPORT DATABASE SCHEMA =========="
+
+zcat "$SQL_FILE" |
+    PGPASSWORD="$DB_PASSWORD" psql \
+        -h 127.0.0.1 \
+        -U zabbix \
+        -d zabbix \
+        -v ON_ERROR_STOP=1 \
+        > /tmp/zabbix-schema-import.log
+
+echo "Database schema: IMPORTED"
+
+echo
+echo "========== 6. CONFIGURE ZABBIX SERVER =========="
+
+set_config() {
+    local file="$1"
+    local key="$2"
+    local value="$3"
+
+    sed -i -E \
+        "/^[[:space:]#]*${key}=/d" "$file"
+
+    printf '%s=%s\n' "$key" "$value" >> "$file"
+}
+
+SERVER_CONF="/etc/zabbix/zabbix_server.conf"
+
+set_config "$SERVER_CONF" DBHost 127.0.0.1
+set_config "$SERVER_CONF" DBName zabbix
+set_config "$SERVER_CONF" DBUser zabbix
+set_config "$SERVER_CONF" DBPassword "$DB_PASSWORD"
+set_config "$SERVER_CONF" ListenIP 127.0.0.1
+
+chown root:zabbix "$SERVER_CONF"
+chmod 640 "$SERVER_CONF"
+
+unset DB_PASSWORD
+
+echo "Zabbix server configuration: COMPLETED"
+
+echo
+echo "========== 7. CONFIGURE FIRST AGENT =========="
+
+AGENT_CONF="/etc/zabbix/zabbix_agentd.conf"
+
+set_config "$AGENT_CONF" Server 127.0.0.1
+set_config "$AGENT_CONF" ServerActive 127.0.0.1
+set_config "$AGENT_CONF" ListenIP 127.0.0.1
+set_config "$AGENT_CONF" Hostname "Zabbix server"
+
+echo
+echo "========== 8. START SERVICES =========="
+
+systemctl enable \
+    postgresql \
+    zabbix-server \
+    zabbix-agent \
+    apache2
+
+apache2ctl configtest
+
+systemctl restart \
+    zabbix-server \
+    zabbix-agent \
+    apache2
+
+sleep 10
+
+echo
+echo "========== 9. VERIFY VERSIONS =========="
+
+psql --version
+php --version
+apache2 -v
+zabbix_server -V
+zabbix_agentd -V
+
+echo
+echo "========== 10. VERIFY SERVICES =========="
+
+for service in \
+    postgresql \
+    zabbix-server \
+    zabbix-agent \
+    apache2
+do
+    printf '%s: ' "$service"
+    systemctl is-active "$service"
+done
+
+echo
+echo "========== 11. VERIFY DATABASE =========="
+
+runuser -u postgres -- psql \
+    -d zabbix \
+    -c "SELECT COUNT(*) AS database_tables FROM information_schema.tables WHERE table_schema='public';"
+
+runuser -u postgres -- psql \
+    -d zabbix \
+    -c "SELECT mandatory, optional FROM dbversion;"
+
+echo
+echo "========== 12. VERIFY FIRST AGENT =========="
+
+echo "Agent ping:"
+zabbix_get -s 127.0.0.1 -k agent.ping
+
+echo "Agent hostname:"
+zabbix_get -s 127.0.0.1 -k agent.hostname
+
+echo "System uptime:"
+zabbix_get -s 127.0.0.1 -k system.uptime
+
+echo
+echo "========== 13. VERIFY WEB INTERFACE =========="
+
+curl -fsSL \
+    -o /dev/null \
+    -w 'HTTP status: %{http_code}\n' \
+    http://127.0.0.1/zabbix/
+
+echo
+echo "========== 14. VERIFY LISTENING PORTS =========="
+
+ss -lntp | grep -E ':(80|5432|10050|10051)[[:space:]]'
+
+echo
+echo "========== 15. ZABBIX SERVER LOG =========="
+
+tail -n 25 /var/log/zabbix/zabbix_server.log
+
+echo
+echo "========== 16. ZABBIX AGENT LOG =========="
+
+tail -n 20 /var/log/zabbix/zabbix_agentd.log
+
+echo
+echo "========== SERVER INSTALLATION COMPLETED =========="
+```
+
+</details>
+
+
+Для работы с веб-интерфейсом использован SSH-туннель (имя ключа и внешний адрес заменены обозначениями в примере):
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+    -i "$SSH_KEY" -L 127.0.0.1:8080:127.0.0.1:80 yc-user@SERVER_IP
+```
+
+В браузере выполнены первоначальная настройка и авторизация по адресу `http://127.0.0.1:8080/zabbix/`.
+
+## Задание 2
+
+Zabbix Agent 8.0.0 установлен на двух виртуальных машинах. Первый агент размещён на сервере Zabbix, второй — на ранее созданной ВМ `netology-monitoring` с Debian 11.
+
+| Параметр | Zabbix server | netology-monitoring |
+|---|---|---|
+| ОС | Debian 12 | Debian 11 |
+| Версия агента | 8.0.0 | 8.0.0 |
+| Интерфейс агента | 127.0.0.1:10050 | 10.128.0.28:10050 |
+| Разрешённый сервер (`Server`) | 127.0.0.1 | 10.128.0.31 |
+| Шаблон | Linux by Zabbix agent | Linux by Zabbix agent |
+| Проверка `agent.ping` | 1 | 1 |
+| Доступность | Available | Available |
+
+Второй агент настроен для пассивных проверок. При установке зависимость `libmodbus5` была недоступна в обычном репозитории безопасности Debian 11 (HTTP 404); пакет установлен из официального архива Debian с проверкой цифровых подписей. Постоянная конфигурация системных репозиториев для этого не изменялась. Существующий агент сбора метрик Yandex продолжил работу.
+
+Второй хост добавлен через Zabbix API (`host.create`), к нему подключён шаблон `Linux by Zabbix agent`. Доступность обоих интерфейсов подтверждена через `host.get`, поступление значений — через `item.get` и веб-интерфейс.
+
+**1. Раздел Data collection → Hosts (соответствует Configuration → Hosts в задании):**
+
+![Два доступных хоста](screenshots/02-zabbix-hosts.png)
+
+Оба хоста включены, индикаторы ZBX зелёные.
+
+**2. Журнал Zabbix Agent:**
+
+![Журнал агента](screenshots/03-zabbix-agent-log.png)
+
+После первоначального запуска служб соединение первого агента с сервером восстановлено; это подтверждает запись `Active check configuration update from [127.0.0.1:10051] is working again`.
+
+**3. Раздел Monitoring → Latest data для обоих хостов:**
+
+![Последние данные двух хостов](screenshots/04-latest-data.png)
+
+На момент создания скриншота загрузка CPU составила 0,6679% для `Zabbix server` и 0,05003% для `netology-monitoring`. Для обеих метрик отображается время последнего опроса.
+
+### Использованные команды
+
+Первый агент установлен и настроен в рамках задания 1. Ниже приведены фактически использованные скрипты установки второго агента, устранения ошибки зависимости и регистрации хоста через API. Пароли и токены в файлах не сохраняются.
+
+<details>
+<summary>install-agent.sh</summary>
+
+```bash
+#!/bin/bash
+
+set -Eeuo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+cd /tmp
+
+echo "========== CHECK OPERATING SYSTEM =========="
+
+cat /etc/os-release
+
+source /etc/os-release
+
+test "$ID" = "debian"
+test "$VERSION_ID" = "11"
+
+echo
+echo "========== CHECK DISK SPACE =========="
+
+df -h /
+free -h
+
+FREE_KB="$(df -Pk / | awk 'NR==2 {print $4}')"
+
+if [ "$FREE_KB" -lt 153600 ]; then
+    echo "ERROR: Insufficient free disk space."
+    exit 1
+fi
+
+echo
+echo "========== INSTALL ZABBIX REPOSITORY =========="
+
+wget -O /tmp/zabbix-release.deb \
+    'https://repo.zabbix.com/zabbix/8.0/release/debian/pool/main/z/zabbix-release/zabbix-release_latest_8.0+debian11_all.deb'
+
+dpkg -i /tmp/zabbix-release.deb
+
+apt-get update
+
+echo
+echo "========== CHECK AVAILABLE VERSION =========="
+
+apt-cache policy zabbix-agent
+
+CANDIDATE="$(apt-cache policy zabbix-agent |
+    awk '/Candidate:/ {print $2}')"
+
+if [[ "$CANDIDATE" != 2:8.0.* ]]; then
+    echo "ERROR: Zabbix 8.0 package unavailable."
+    exit 1
+fi
+
+echo
+echo "========== INSTALL ZABBIX AGENT =========="
+
+apt-get install -y --no-install-recommends zabbix-agent
+
+systemctl stop zabbix-agent
+
+echo
+echo "========== CONFIGURE ZABBIX AGENT =========="
+
+CONF="/etc/zabbix/zabbix_agentd.conf"
+
+cp -an "$CONF" "$CONF.original"
+
+set_config() {
+    local key="$1"
+    local value="$2"
+
+    sed -i -E \
+        "/^[[:space:]#]*${key}=/d" "$CONF"
+
+    printf '%s=%s\n' "$key" "$value" >> "$CONF"
+}
+
+set_config Server 10.128.0.31
+set_config Hostname netology-monitoring
+set_config ListenIP 10.128.0.28
+set_config ListenPort 10050
+
+# Passive checks only
+sed -i -E \
+    '/^[[:space:]#]*ServerActive=/d' "$CONF"
+
+echo
+echo "========== START ZABBIX AGENT =========="
+
+systemctl enable --now zabbix-agent
+
+sleep 3
+
+echo
+echo "========== VERIFY AGENT =========="
+
+zabbix_agentd -V
+
+systemctl is-active zabbix-agent
+
+systemctl is-enabled zabbix-agent
+
+echo
+echo "========== VERIFY CONFIGURATION =========="
+
+grep -E '^(Server|ServerActive|Hostname|ListenIP|ListenPort)=' "$CONF"
+
+echo
+echo "========== VERIFY LISTENING PORT =========="
+
+ss -lntp | grep ':10050'
+
+echo
+echo "========== ZABBIX AGENT LOG =========="
+
+tail -n 20 /var/log/zabbix/zabbix_agentd.log
+
+echo
+echo "========== CHECK EXISTING MONITORING AGENT =========="
+
+systemctl is-active unified_agent
+
+echo
+echo "========== AGENT INSTALLATION COMPLETED =========="
+```
+
+</details>
+
+<details>
+<summary>finish-agent.sh</summary>
+
+```bash
+#!/bin/bash
+
+set -Eeuo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+cd /tmp
+
+echo "========== 1. CHECK OPERATING SYSTEM =========="
+
+source /etc/os-release
+
+test "$ID" = "debian"
+test "$VERSION_ID" = "11"
+
+echo "$PRETTY_NAME"
+
+echo
+echo "========== 2. PREPARE DEBIAN SECURITY ARCHIVE =========="
+
+APT_TMP="$(mktemp -d)"
+
+trap 'rm -rf "$APT_TMP"' EXIT
+
+chmod 755 "$APT_TMP"
+
+mkdir -p "$APT_TMP/lists/partial"
+
+cat > "$APT_TMP/archive.list" <<'EOF'
+deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://archive.debian.org/debian-security bullseye-security main
+EOF
+
+APT_OPTIONS=(
+    -o "Dir::Etc::sourcelist=$APT_TMP/archive.list"
+    -o "Dir::Etc::sourceparts=-"
+    -o "Dir::State::lists=$APT_TMP/lists"
+)
+
+echo
+echo "========== 3. UPDATE ARCHIVE PACKAGE INDEX =========="
+
+apt-get "${APT_OPTIONS[@]}" update
+
+echo
+echo "========== 4. INSTALL MISSING DEPENDENCY =========="
+
+apt-get "${APT_OPTIONS[@]}" install \
+    -y --no-install-recommends libmodbus5
+
+dpkg-query -W libmodbus5
+
+echo
+echo "========== 5. INSTALL ZABBIX AGENT =========="
+
+apt-get install -y --no-install-recommends \
+    zabbix-agent
+
+systemctl stop zabbix-agent
+
+echo
+echo "========== 6. CONFIGURE ZABBIX AGENT =========="
+
+CONF="/etc/zabbix/zabbix_agentd.conf"
+
+cp -an "$CONF" "$CONF.original"
+
+set_config() {
+    local key="$1"
+    local value="$2"
+
+    sed -i -E \
+        "/^[[:space:]#]*${key}=/d" "$CONF"
+
+    printf '%s=%s\n' "$key" "$value" >> "$CONF"
+}
+
+set_config Server 10.128.0.31
+set_config Hostname netology-monitoring
+set_config ListenIP 10.128.0.28
+set_config ListenPort 10050
+
+sed -i -E \
+    '/^[[:space:]#]*ServerActive=/d' "$CONF"
+
+echo
+echo "========== 7. START ZABBIX AGENT =========="
+
+systemctl enable zabbix-agent
+systemctl restart zabbix-agent
+
+sleep 3
+
+echo
+echo "========== 8. VERIFY INSTALLED PACKAGES =========="
+
+dpkg-query -W libmodbus5 zabbix-agent
+
+zabbix_agentd -V
+
+echo
+echo "========== 9. VERIFY AGENT STATUS =========="
+
+systemctl is-active zabbix-agent
+systemctl is-enabled zabbix-agent
+
+echo
+echo "========== 10. VERIFY CONFIGURATION =========="
+
+grep -E \
+    '^(Server|ServerActive|Hostname|ListenIP|ListenPort)=' \
+    "$CONF"
+
+echo
+echo "========== 11. VERIFY LISTENING PORT =========="
+
+ss -lnt | grep ':10050'
+
+echo
+echo "========== 12. CHECK AGENT LOG =========="
+
+tail -n 20 /var/log/zabbix/zabbix_agentd.log
+
+echo
+echo "========== 13. CHECK YANDEX MONITORING AGENT =========="
+
+systemctl is-active unified_agent
+
+echo
+echo "========== SECOND AGENT INSTALLED =========="
+```
+
+</details>
+
+<details>
+<summary>configure-hosts.py</summary>
+
+```python
+import json
+import os
+import time
+import urllib.request
+from datetime import datetime
+
+URL = "http://127.0.0.1:8080/zabbix/api_jsonrpc.php"
+
+TOKEN = None
+
+opener = urllib.request.build_opener(
+    urllib.request.ProxyHandler({})
+)
+
+
+def api(method, params):
+    headers = {
+        "Content-Type": "application/json-rpc"
+    }
+
+    if TOKEN:
+        headers["Authorization"] = f"Bearer {TOKEN}"
+
+    payload = {
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params,
+        "id": 1
+    }
+
+    request = urllib.request.Request(
+        URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST"
+    )
+
+    with opener.open(request, timeout=30) as response:
+        result = json.load(response)
+
+    if "error" in result:
+        raise RuntimeError(
+            f"{method}: {result['error']}"
+        )
+
+    return result["result"]
+
+
+def show(data):
+    print(json.dumps(
+        data,
+        indent=2,
+        ensure_ascii=False
+    ))
+
+
+print("========== 1. CHECK ZABBIX API ==========")
+
+version = api("apiinfo.version", {})
+
+print("Zabbix API version:", version)
+
+
+print("\n========== 2. AUTHORIZATION ==========")
+
+password = os.environ.pop("ZABBIX_PASSWORD")
+
+TOKEN = api("user.login", {
+    "username": "Admin",
+    "password": password
+})
+
+del password
+
+print("Authorization: OK")
+
+try:
+
+    print("\n========== 3. FIND HOST GROUP ==========")
+
+    groups = api("hostgroup.get", {
+        "output": ["groupid", "name"],
+        "filter": {
+            "name": ["Linux servers"]
+        }
+    })
+
+    if len(groups) != 1:
+        raise RuntimeError(
+            "Linux servers group not found"
+        )
+
+    group_id = groups[0]["groupid"]
+
+    show(groups)
+
+
+    print("\n========== 4. FIND LINUX TEMPLATE ==========")
+
+    templates = api("template.get", {
+        "output": ["templateid", "host", "name"],
+        "filter": {
+            "host": ["Linux by Zabbix agent"]
+        }
+    })
+
+    if len(templates) != 1:
+        raise RuntimeError(
+            "Linux passive agent template not found"
+        )
+
+    template_id = templates[0]["templateid"]
+
+    show(templates)
+
+
+    print("\n========== 5. CHECK EXISTING HOSTS ==========")
+
+    first = api("host.get", {
+        "output": ["hostid", "host", "status"],
+        "filter": {
+            "host": ["Zabbix server"]
+        }
+    })
+
+    if len(first) != 1:
+        raise RuntimeError(
+            "First host not found"
+        )
+
+    show(first)
+
+    second = api("host.get", {
+        "output": ["hostid", "host", "status"],
+        "filter": {
+            "host": ["netology-monitoring"]
+        },
+        "selectInterfaces": "extend",
+        "selectParentTemplates": [
+            "templateid", "name"
+        ]
+    })
+
+
+    print("\n========== 6. CREATE SECOND HOST ==========")
+
+    if not second:
+
+        result = api("host.create", {
+            "host": "netology-monitoring",
+            "name": "netology-monitoring",
+            "status": 0,
+            "interfaces": [{
+                "type": 1,
+                "main": 1,
+                "useip": 1,
+                "ip": "10.128.0.28",
+                "dns": "",
+                "port": "10050"
+            }],
+            "groups": [{
+                "groupid": group_id
+            }],
+            "templates": [{
+                "templateid": template_id
+            }]
+        })
+
+        show(result)
+
+        print("Second host: CREATED")
+
+    else:
+
+        print("Second host already exists.")
+        print("Existing settings will not be overwritten.")
+        show(second)
+
+
+    print("\n========== 7. VERIFY BOTH HOSTS ==========")
+
+    hosts = api("host.get", {
+        "output": [
+            "hostid",
+            "host",
+            "name",
+            "status"
+        ],
+        "filter": {
+            "host": [
+                "Zabbix server",
+                "netology-monitoring"
+            ]
+        },
+        "selectInterfaces": [
+            "ip",
+            "port",
+            "available",
+            "error"
+        ],
+        "selectParentTemplates": [
+            "templateid",
+            "name"
+        ]
+    })
+
+    show(hosts)
+
+    if len(hosts) != 2:
+        raise RuntimeError(
+            "Expected two monitored hosts"
+        )
+
+
+    print("\n========== 8. CHECK RECEIVED METRICS ==========")
+
+    keys = [
+        "agent.ping",
+        "agent.hostname",
+        "agent.version",
+        "system.uptime",
+        "system.cpu.util",
+        "vm.memory.size[available]"
+    ]
+
+    deadline = time.monotonic() + 120
+
+    while True:
+
+        all_ready = True
+
+        for host in hosts:
+
+            items = api("item.get", {
+                "hostids": [host["hostid"]],
+                "output": [
+                    "name",
+                    "key_",
+                    "lastvalue",
+                    "lastclock",
+                    "state"
+                ],
+                "filter": {
+                    "key_": keys,
+                    "status": 0,
+                    "type": [0, 7]
+                }
+            })
+
+            received = [
+                item for item in items
+                if int(item.get("lastclock", 0)) > 0
+                and int(item.get("state", 1)) == 0
+            ]
+
+            print(
+                host["host"],
+                "- metrics received:",
+                len(received)
+            )
+
+            if not received:
+                all_ready = False
+
+            for item in received:
+
+                stamp = datetime.fromtimestamp(
+                    int(item["lastclock"])
+                ).strftime("%Y-%m-%d %H:%M:%S")
+
+                print(
+                    f"  {item['key_']}: "
+                    f"{item['lastvalue']} "
+                    f"[{stamp}]"
+                )
+
+        if all_ready:
+            print("\nBOTH HOSTS RECEIVING METRICS")
+            break
+
+        if time.monotonic() >= deadline:
+            print("\nWaiting for some metrics.")
+            print("Check Latest data in the browser.")
+            break
+
+        print("\nWaiting for next polling cycle...")
+        time.sleep(15)
+
+
+    print("\n========== 9. FINAL HOST STATUS ==========")
+
+    show(api("host.get", {
+        "output": [
+            "hostid", "host", "status"
+        ],
+        "filter": {
+            "host": [
+                "Zabbix server",
+                "netology-monitoring"
+            ]
+        },
+        "selectInterfaces": [
+            "ip", "port", "available", "error"
+        ]
+    }))
+
+finally:
+
+    api("user.logout", [])
+
+    print("\nAPI session: CLOSED")
+
+print("\n========== API CONFIGURATION COMPLETED ==========")
+```
+
+</details>
+
+
+Проверка доступности обоих агентов непосредственно с сервера Zabbix:
+
+```bash
+for IP in 127.0.0.1 10.128.0.28; do
+    zabbix_get -s "$IP" -k agent.ping
+    zabbix_get -s "$IP" -k agent.hostname
+    zabbix_get -s "$IP" -k agent.version
+    zabbix_get -s "$IP" -k system.uptime
+    zabbix_get -s "$IP" -k 'vm.memory.size[available]'
+done
+```
+
+Проверка журнала первого агента на сервере:
+
+```bash
+sudo tail -n 25 /var/log/zabbix/zabbix_agentd.log
+```
+
+## Задание 3 со звёздочкой
+
+Не выполнялось (необязательное).
+
+## Вывод
+
+Zabbix Server с PostgreSQL и Apache установлен, два Zabbix Agent подключены к серверу, получение метрик обоих хостов подтверждено. Обязательные задания № 1 и № 2 выполнены.
