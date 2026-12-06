@@ -1129,8 +1129,283 @@ sudo tail -n 25 /var/log/zabbix/zabbix_agentd.log
 
 ## Задание 3 со звёздочкой
 
-Не выполнялось (необязательное).
+На компьютере Windows установлен Zabbix Agent 8.0.0 (Win64). Хост и элемент данных созданы через Zabbix API. Агент работает в активном режиме через SSH-туннель.
+
+| Параметр | Значение |
+|---|---|
+| Хост | netology-windows |
+| Группа | Windows servers |
+| ServerActive | 127.0.0.1:18051 |
+| StartAgents | 0 |
+| Состояние службы при проверке | Running |
+| Метрика | C: Free disk space |
+| Ключ | `vfs.fs.size[C:,free]` |
+| Интервал сбора | 30 секунд |
+| Единица измерения | B |
+
+Для передачи данных локальный TCP-порт 18051 перенаправлен на порт 10051 сервера через SSH. Пассивные проверки отключены.
+
+### Результат выполнения
+
+В разделе Monitoring → Latest data получено значение свободного места на диске C: — 227,76 GB (обозначение интерфейса Zabbix), последний опрос — 8 секунд назад.
+
+![Свободное место на диске C:](screenshots/05-windows-latest-data.png)
+
+### Использованные команды
+
+SSH-туннели для веб-интерфейса и активного агента:
+
+```bash
+ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -i "$SSH_KEY" -L 127.0.0.1:8080:127.0.0.1:80 -L 127.0.0.1:18051:127.0.0.1:10051 "yc-user@$SERVER_IP"
+```
+
+<details>
+<summary>configure-windows-host.py</summary>
+
+```python
+import json
+import os
+import urllib.request
+
+URL = "http://127.0.0.1:8080/zabbix/api_jsonrpc.php"
+HOST = "netology-windows"
+KEY = "vfs.fs.size[C:,free]"
+
+TOKEN = None
+
+opener = urllib.request.build_opener(
+    urllib.request.ProxyHandler({})
+)
+
+
+def api(method, params):
+    headers = {
+        "Content-Type": "application/json-rpc"
+    }
+
+    if TOKEN:
+        headers["Authorization"] = f"Bearer {TOKEN}"
+
+    payload = {
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params,
+        "id": 1
+    }
+
+    request = urllib.request.Request(
+        URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST"
+    )
+
+    with opener.open(request, timeout=30) as response:
+        result = json.load(response)
+
+    if "error" in result:
+        raise RuntimeError(
+            f"{method}: {result['error']}"
+        )
+
+    return result["result"]
+
+
+print("Zabbix API:", api("apiinfo.version", {}))
+
+TOKEN = api("user.login", {
+    "username": "Admin",
+    "password": os.environ.pop("ZABBIX_PASSWORD")
+})
+
+print("Authorization: OK")
+
+try:
+    groups = api("hostgroup.get", {
+        "output": ["groupid", "name"],
+        "filter": {
+            "name": ["Windows servers"]
+        }
+    })
+
+    if groups:
+        groupid = groups[0]["groupid"]
+    else:
+        result = api("hostgroup.create", {
+            "name": "Windows servers"
+        })
+        groupid = result["groupids"][0]
+
+    print("Windows group ID:", groupid)
+
+    hosts = api("host.get", {
+        "output": ["hostid", "host", "status"],
+        "filter": {
+            "host": [HOST]
+        }
+    })
+
+    if hosts:
+        hostid = hosts[0]["hostid"]
+
+        if hosts[0]["status"] != "0":
+            raise RuntimeError("Existing host is disabled")
+
+        print("Windows host already exists")
+    else:
+        result = api("host.create", {
+            "host": HOST,
+            "name": HOST,
+            "status": 0,
+            "groups": [{
+                "groupid": groupid
+            }]
+        })
+
+        hostid = result["hostids"][0]
+
+        print("Windows host: CREATED")
+
+    print("Host ID:", hostid)
+
+    items = api("item.get", {
+        "hostids": [hostid],
+        "output": [
+            "itemid", "name", "key_",
+            "type", "status", "value_type"
+        ],
+        "filter": {
+            "key_": [KEY]
+        }
+    })
+
+    if items:
+        itemid = items[0]["itemid"]
+
+        if (items[0]["type"] != "7"
+                or items[0]["status"] != "0"
+                or items[0]["value_type"] != "3"):
+            raise RuntimeError(
+                "Existing item configuration differs"
+            )
+
+        print("Disk metric already exists")
+    else:
+        result = api("item.create", {
+            "name": "C: Free disk space",
+            "key_": KEY,
+            "hostid": hostid,
+            "type": 7,
+            "value_type": 3,
+            "units": "B",
+            "delay": "30s",
+            "status": 0
+        })
+
+        itemid = result["itemids"][0]
+
+        print("Disk metric: CREATED")
+
+    print("Item ID:", itemid)
+
+    print(json.dumps(
+        api("item.get", {
+            "itemids": [itemid],
+            "output": [
+                "name", "key_", "type",
+                "units", "delay", "status"
+            ]
+        }),
+        indent=2
+    ))
+
+finally:
+    api("user.logout", [])
+    print("API session: CLOSED")
+
+print("WINDOWS HOST CONFIGURATION COMPLETED")
+```
+
+</details>
+
+<details>
+<summary>install-windows-agent.ps1</summary>
+
+```powershell
+$ErrorActionPreference = 'Stop'
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+
+if (-not $principal.IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)) {
+    throw "Run Git Bash as Administrator"
+}
+
+if (-not [Environment]::Is64BitOperatingSystem) {
+    throw "64-bit Windows is required"
+}
+
+$existing = Get-Service -Name 'Zabbix Agent' -ErrorAction SilentlyContinue
+
+if ($existing) {
+    throw "Zabbix Agent already installed. Existing settings preserved."
+}
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$url = 'https://cdn.zabbix.com/zabbix/binaries/stable/8.0/8.0.0/zabbix_agent-8.0.0-windows-amd64-openssl.msi'
+
+$msi = Join-Path $env:TEMP 'zabbix_agent-8.0.0-windows-amd64-openssl.msi'
+
+Invoke-WebRequest -Uri $url -OutFile $msi -UseBasicParsing
+
+Get-Item $msi | Select-Object Name, Length
+
+$log = Join-Path $env:TEMP 'zabbix-agent-install.log'
+
+$arguments = "/i `"$msi`" /qn /norestart /l*v `"$log`" HOSTNAME=netology-windows SERVER=127.0.0.1 SERVERACTIVE=127.0.0.1:18051 STARTAGENTS=0 STARTUPTYPE=manual SKIP=fw"
+
+$process = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Wait -PassThru
+
+Write-Host "MSI exit code: $($process.ExitCode)"
+
+if ($process.ExitCode -notin @(0, 3010)) {
+    throw "MSI installation failed. Log: $log"
+}
+
+Start-Service -Name 'Zabbix Agent'
+
+Get-Service -Name 'Zabbix Agent' |
+    Format-Table Name, Status, StartType
+
+$directory = Join-Path $env:ProgramFiles 'Zabbix Agent'
+$conf = Join-Path $directory 'zabbix_agentd.conf'
+$exe = Join-Path $directory 'zabbix_agentd.exe'
+
+Select-String -Path $conf -Pattern '^(Hostname|Server|ServerActive|StartAgents|LogFile)='
+
+& $exe -V
+& $exe -c $conf -t 'vfs.fs.size[C:,free]'
+
+Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" |
+    Select-Object DeviceID,
+        @{Name='FreeGB';Expression={
+            [math]::Round($_.FreeSpace / 1GB, 2)
+        }},
+        @{Name='TotalGB';Expression={
+            [math]::Round($_.Size / 1GB, 2)
+        }} |
+    Format-Table
+
+Write-Host "WINDOWS AGENT INSTALLED"
+```
+
+</details>
+
+**Задание № 3 выполнено.**
 
 ## Вывод
 
-Zabbix Server с PostgreSQL и Apache установлен, два Zabbix Agent подключены к серверу, получение метрик обоих хостов подтверждено. Обязательные задания № 1 и № 2 выполнены.
+Zabbix Server с PostgreSQL и Apache установлен. К серверу подключены три хоста: две виртуальные машины Linux и компьютер Windows. Поступление метрик от всех трёх хостов подтверждено. Выполнены задания № 1, № 2 и № 3 со звёздочкой.
